@@ -38,3 +38,5 @@ helm repo add wdonne https://wdonne.github.io/helm
 helm repo update
 helm install rotate-keys wdonne/rotate-keys --namespace rotate-keys --create-namespace
 ```
+
+[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/wdonne/rotate-keys)
