@@ -3,11 +3,11 @@ mod resource;
 
 use base64::alphabet::URL_SAFE;
 use base64::engine::{Engine, GeneralPurpose, general_purpose::NO_PAD};
-use chrono::Utc;
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::ObjectReference;
 use k8s_openapi::api::core::v1::{ConfigMap, Secret};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
+use k8s_openapi::jiff::Timestamp;
 use kube::runtime::controller::Action;
 use kube::runtime::events::{Recorder, Reporter};
 use kube::runtime::watcher;
@@ -22,8 +22,7 @@ use log::info;
 use openssl::error::ErrorStack;
 use openssl::rsa::Rsa;
 use resource::{RotateKeys, Target};
-use rust_string_utils::replace;
-use rustls::crypto::ring::default_provider;
+use rustls::crypto::aws_lc_rs::default_provider;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cmp;
@@ -43,7 +42,7 @@ const CONTROLLER: &str = "rotatekeys.pincette.net";
 const CUSTOM_ENGINE: GeneralPurpose = GeneralPurpose::new(&URL_SAFE, NO_PAD);
 const KID_ANCHOR: &str = "{KID}";
 const PEM_ANCHOR: &str = "{PEM}";
-const VERSION: &str = "1.0.0";
+const VERSION: &str = "1.0.2";
 
 struct Data {
     api: Api<RotateKeys>,
@@ -141,7 +140,7 @@ fn is_expired(obj: &RotateKeys) -> bool {
     obj.status
         .clone()
         .and_then(|s| s.last_success())
-        .map(|s| s + Duration::from_secs(obj.spec.interval_seconds as u64) < Utc::now())
+        .map(|s| s + Duration::from_secs(obj.spec.interval_seconds as u64) < Timestamp::now())
         .unwrap_or(true)
 }
 
@@ -174,6 +173,14 @@ async fn main() -> Result<(), OperatorError> {
         .await;
 
     Ok(())
+}
+
+fn metadata_name(metadata: &ObjectMeta) -> String {
+    metadata
+        .name
+        .as_ref()
+        .cloned()
+        .unwrap_or("unknown".to_string())
 }
 
 fn owner_references(obj: &RotateKeys) -> Vec<OwnerReference> {
@@ -218,7 +225,7 @@ async fn patch_config_map<'a>(
 
     info!(
         "Updating config map {}",
-        &config_map.metadata.name.as_ref().unwrap()
+        metadata_name(&config_map.metadata)
     );
 
     patch_child(target, &api, &config_map)
@@ -261,11 +268,7 @@ async fn patch_secret<'a>(
         ..Default::default()
     };
 
-    info!(
-        "Updating secret {}",
-        &secret.metadata.name.as_ref().unwrap()
-    );
-
+    info!("Updating secret {}", metadata_name(&secret.metadata));
     patch_child(target, &api, &secret)
         .await
         .map_err(|e| OperatorError::SecretCreation(source_message(&e)))?;
@@ -322,15 +325,10 @@ async fn reconciliation_result(
 }
 
 fn replace_anchors(value: &str, key: &Key) -> String {
-    replace(
-        &replace(
-            &replace(&value.to_string(), &KID_ANCHOR.to_string(), &key.kid),
-            &PEM_ANCHOR.to_string(),
-            &key.pem,
-        ),
-        &ALG_ANCHOR.to_string(),
-        &key.alg,
-    )
+    value
+        .replace(KID_ANCHOR, &key.kid)
+        .replace(PEM_ANCHOR, &key.pem)
+        .replace(ALG_ANCHOR, &key.alg)
 }
 
 fn requeue(obj: &RotateKeys) -> Action {

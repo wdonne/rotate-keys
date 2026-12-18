@@ -6,6 +6,6 @@ use crate::resource::RotateKeys;
 fn main() {
     print!(
         "{}",
-        serde_yaml::to_string(&RotateKeys::crd()).unwrap()
+        yaml_serde::to_string(&RotateKeys::crd()).unwrap()
     )
 }
